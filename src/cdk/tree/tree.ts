@@ -1001,7 +1001,11 @@ export class CdkTree<T, K = T>
    * This will still traverse all nested children in order to build up our internal data
    * models, but will not include them in the returned array.
    */
-  private _flattenNestedNodesWithExpansion(nodes: readonly T[], level = 0): Observable<T[]> {
+  private _flattenNestedNodesWithExpansion(
+    nodes: readonly T[],
+    level = 0,
+    skipCollapsed = false,
+  ): Observable<T[]> {
     const childrenAccessor = this._getChildrenAccessor();
     // If we're using a level accessor, we don't need to flatten anything.
     if (!childrenAccessor) {
@@ -1015,6 +1019,12 @@ export class CdkTree<T, K = T>
           this._parents.set(parentKey, null);
         }
         this._levels.set(parentKey, level);
+
+        // If the children of collapsed nodes aren't rendered, there's no need to resolve them yet.
+        // They'll be resolved when the node is expanded which triggers a new pass.
+        if (skipCollapsed && !this.isExpanded(node)) {
+          return observableOf([node]);
+        }
 
         const children = coerceObservable(childrenAccessor(node));
         return concat(
@@ -1033,9 +1043,11 @@ export class CdkTree<T, K = T>
               if (!childNodes) {
                 return observableOf([]);
               }
-              return this._flattenNestedNodesWithExpansion(childNodes, level + 1).pipe(
-                map(nestedNodes => (this.isExpanded(node) ? nestedNodes : [])),
-              );
+              return this._flattenNestedNodesWithExpansion(
+                childNodes,
+                level + 1,
+                skipCollapsed,
+              ).pipe(map(nestedNodes => (this.isExpanded(node) ? nestedNodes : [])));
             }),
           ),
         );
@@ -1069,7 +1081,7 @@ export class CdkTree<T, K = T>
       this._clearPreviousCache();
       // This flattens children into a single array.
       this._ariaSets.set(null, [...nodes]);
-      return this._flattenNestedNodesWithExpansion(nodes).pipe(
+      return this._flattenNestedNodesWithExpansion(nodes, 0, true).pipe(
         map(flattenedNodes => ({
           renderNodes: flattenedNodes,
           flattenedNodes,

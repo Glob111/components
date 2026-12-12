@@ -2249,3 +2249,163 @@ class IsExpandableOrderingTest {
     this.dataSource = data;
   }
 }
+
+describe('CdkTree childrenAccessor resolution', () => {
+  function createFlat() {
+    const fixture = TestBed.createComponent(FlatAccessorTreeApp);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  function getRenderedText(fixture: ComponentFixture<unknown>): string[] {
+    return Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('cdk-tree-node')).map(n =>
+      n.textContent!.trim(),
+    );
+  }
+
+  it('should not resolve the children of collapsed nodes in a flat tree', () => {
+    const fixture = createFlat();
+
+    expect(fixture.componentInstance.getChildren).not.toHaveBeenCalled();
+    expect(getRenderedText(fixture)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('should only resolve the children of the nodes that are expanded', () => {
+    const fixture = createFlat();
+    const {tree, data, getChildren} = fixture.componentInstance;
+
+    tree.expand(data[1]);
+    fixture.detectChanges();
+
+    expect(getChildren.calls.allArgs().map(args => args[0].id)).toEqual(['b']);
+    expect(getRenderedText(fixture)).toEqual(['a', 'b', 'b0', 'b1', 'c']);
+
+    // Nodes that are further down (b0, b1) are collapsed so they shouldn't be resolved either.
+    expect(getChildren).toHaveBeenCalledTimes(1);
+  });
+
+  it('should resolve the children when a nested node is expanded', () => {
+    const fixture = createFlat();
+    const {tree, data, getChildren} = fixture.componentInstance;
+
+    tree.expand(data[1]);
+    fixture.detectChanges();
+    getChildren.calls.reset();
+
+    tree.expand(data[1].children[0]);
+    fixture.detectChanges();
+
+    expect(getChildren.calls.allArgs().map(args => args[0].id)).toEqual(['b', 'b0']);
+    expect(getRenderedText(fixture)).toEqual(['a', 'b', 'b0', 'b0.0', 'b0.1', 'b1', 'c']);
+  });
+
+  it('should have the correct aria attributes for nodes that were revealed by expanding', () => {
+    const fixture = createFlat();
+    const {tree, data} = fixture.componentInstance;
+
+    tree.expand(data[1]);
+    fixture.detectChanges();
+    tree.expand(data[1].children[0]);
+    fixture.detectChanges();
+
+    const nodes = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('cdk-tree-node'));
+    const read = (attr: string) => nodes.map(n => n.getAttribute(attr));
+
+    expect(read('aria-level')).toEqual(['1', '1', '2', '3', '3', '2', '1']);
+    expect(read('aria-posinset')).toEqual(['1', '2', '1', '1', '2', '2', '3']);
+    expect(read('aria-setsize')).toEqual(['3', '3', '2', '2', '2', '2', '3']);
+    expect(read('aria-expanded')).toEqual([null, 'true', 'true', null, null, null, 'false']);
+  });
+
+  it('should hide the children again when collapsing and show them when re-expanding', () => {
+    const fixture = createFlat();
+    const {tree, data} = fixture.componentInstance;
+
+    tree.expand(data[1]);
+    fixture.detectChanges();
+    tree.collapse(data[1]);
+    fixture.detectChanges();
+    expect(getRenderedText(fixture)).toEqual(['a', 'b', 'c']);
+
+    tree.expand(data[1]);
+    fixture.detectChanges();
+    expect(getRenderedText(fixture)).toEqual(['a', 'b', 'b0', 'b1', 'c']);
+  });
+
+  it('should render all of the nodes when calling expandAll', () => {
+    const fixture = createFlat();
+    const {tree} = fixture.componentInstance;
+
+    tree.expandAll();
+    fixture.detectChanges();
+
+    expect(getRenderedText(fixture)).toEqual(['a', 'b', 'b0', 'b0.0', 'b0.1', 'b1', 'c', 'c0']);
+  });
+
+  it('should still resolve the children of all nodes in a nested tree', () => {
+    const fixture = TestBed.createComponent(NestedAccessorTreeApp);
+    fixture.detectChanges();
+
+    // The children of nested nodes are rendered even when collapsed (they're hidden through CSS)
+    // so they all need to be resolved.
+    const ids = fixture.componentInstance.getChildren.calls.allArgs().map(args => args[0].id);
+    expect(ids).toContain('b');
+    expect(ids).toContain('b0');
+    expect(ids).toContain('c');
+    expect(fixture.nativeElement.querySelectorAll('cdk-nested-tree-node').length).toBe(8);
+  });
+});
+
+interface AccessorNode {
+  id: string;
+  children: AccessorNode[];
+}
+
+function accessorData(): AccessorNode[] {
+  const leaf = (id: string): AccessorNode => ({id, children: []});
+  return [
+    leaf('a'),
+    {
+      id: 'b',
+      children: [{id: 'b0', children: [leaf('b0.0'), leaf('b0.1')]}, leaf('b1')],
+    },
+    {id: 'c', children: [leaf('c0')]},
+  ];
+}
+
+@Component({
+  template: `
+    <cdk-tree [dataSource]="data" [childrenAccessor]="getChildren" [expansionKey]="key">
+      <cdk-tree-node *cdkTreeNodeDef="let node" [isExpandable]="node.children.length > 0">
+        {{node.id}}
+      </cdk-tree-node>
+    </cdk-tree>
+  `,
+  imports: [CdkTreeModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
+})
+class FlatAccessorTreeApp {
+  @ViewChild(CdkTree) tree!: CdkTree<AccessorNode>;
+  data = accessorData();
+  key = (node: AccessorNode) => node.id;
+  getChildren = jasmine.createSpy('getChildren').and.callFake((n: AccessorNode) => n.children);
+}
+
+@Component({
+  template: `
+    <cdk-tree [dataSource]="data" [childrenAccessor]="getChildren" [expansionKey]="key"
+        nodeType="nested">
+      <cdk-nested-tree-node *cdkTreeNodeDef="let node" [isExpandable]="node.children.length > 0">
+        {{node.id}}
+        <ng-template cdkTreeNodeOutlet></ng-template>
+      </cdk-nested-tree-node>
+    </cdk-tree>
+  `,
+  imports: [CdkTreeModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
+})
+class NestedAccessorTreeApp {
+  data = accessorData();
+  key = (node: AccessorNode) => node.id;
+  getChildren = jasmine.createSpy('getChildren').and.callFake((n: AccessorNode) => n.children);
+}
